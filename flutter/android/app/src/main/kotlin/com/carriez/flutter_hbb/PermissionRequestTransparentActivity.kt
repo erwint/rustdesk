@@ -39,6 +39,7 @@ class PermissionRequestTransparentActivity: Activity() {
             if (resultCode == RESULT_OK && data != null) {
                 launchService(data)
             } else {
+                TrustedStart.report(this, "screen capture refused")
                 val resultReceiver =
                     intent.getParcelableExtra<ResultReceiver>(EXT_MEDIA_PROJECTION_RESULT_RECEIVER)
                 if (resultReceiver != null) {

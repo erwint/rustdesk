@@ -20,16 +20,48 @@ import android.view.accessibility.AccessibilityNodeInfo
  * still be asked about.
  */
 object TrustedStart {
+    /** A step of a trusted start, for the trusted app's diagnosis. */
+    fun report(context: android.content.Context, step: String) {
+        if (active) VareloReport.send(context, step)
+    }
+
     private const val logTag = "tagRemoteControl"
     private const val PROJECTION_MS = 60_000L
 
     @Volatile private var projectionUntil = 0L
+    @Volatile private var armedAt = 0L
+    /** Since a trusted start, until the service stops: the steps go to the trusted app. */
+    @Volatile var active = false
+    // What the accessibility service saw meanwhile, for the report when nothing was answered.
+    @Volatile private var systemUiEvents = 0
+    @Volatile private var questionSeen = false
+    @Volatile private var lastWindows = ""
 
     /** The trusted app has just started remote help. */
-    fun arm() {
+    fun arm(context: android.content.Context) {
         val now = SystemClock.elapsedRealtime()
         projectionUntil = now + PROJECTION_MS
+        armedAt = now
+        systemUiEvents = 0
+        questionSeen = false
+        lastWindows = ""
+        active = true
         Log.i(logTag, "trusted start: answering the screen capture question")
+        // Switched on in the settings is not the same as running: after a restart Android
+        // may list it as on without binding it, and then nothing answers the question.
+        VareloReport.send(context, "start received, accessibility ${if (InputService.ctx != null) "running" else "NOT running"}")
+        val app = context.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (armedAt != now || projectionUntil == 0L) return@postDelayed
+            projectionUntil = 0L
+            VareloReport.send(
+                app,
+                "capture question not answered in ${PROJECTION_MS / 1000} s: accessibility " +
+                    "${if (InputService.ctx != null) "running" else "NOT running"}, $systemUiEvents System UI events, " +
+                    "question ${if (questionSeen) "seen, no button" else "not seen"}" +
+                    if (lastWindows.isNotEmpty()) ", windows: $lastWindows" else "",
+            )
+        }, PROJECTION_MS)
     }
 
     /**
@@ -39,20 +71,26 @@ object TrustedStart {
      */
     fun answerProjection(service: AccessibilityService) {
         if (SystemClock.elapsedRealtime() > projectionUntil) return
+        systemUiEvents++
         val label = runCatching { service.applicationInfo.loadLabel(service.packageManager).toString() }.getOrDefault("RustDesk")
+        val seen = mutableListOf<String>()
         for (window in service.windows) {
             val root = window.root ?: continue
             if (root.packageName?.toString() != "com.android.systemui") continue
+            seen += (window.title?.toString() ?: "?").take(40)
             if (!mentions(root, label)) continue
+            questionSeen = true
             val button = startButton(root)
             Log.d(logTag, "trusted start: capture question found, button ${button?.text ?: button?.viewIdResourceName}")
             if (button == null) continue
             if (click(service, button)) {
                 projectionUntil = 0L
                 Log.i(logTag, "trusted start: agreed to screen capture")
+                VareloReport.send(service, "capture question answered (\"${button.text ?: button.viewIdResourceName ?: "button"}\")")
                 return
             }
         }
+        if (seen.isNotEmpty()) lastWindows = seen.joinToString("; ")
     }
 
     private fun nodes(root: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {

@@ -794,6 +794,7 @@ class InputService : AccessibilityService() {
         val layout = fakeEditTextForTextStateCalculation?.getLayout()
         Log.d(logTag, "fakeEditTextForTextStateCalculation layout:$layout")
         Log.d(logTag, "onServiceConnected!")
+        VareloReport.send(this, "accessibility connected")
     }
 
     override fun onDestroy() {
@@ -805,6 +806,7 @@ class InputService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         ctx = null
+        VareloReport.send(this, "accessibility disconnected")
         notifyInputState()
         return super.onUnbind(intent)
     }

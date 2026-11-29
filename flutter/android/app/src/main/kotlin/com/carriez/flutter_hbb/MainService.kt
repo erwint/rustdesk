@@ -128,11 +128,13 @@ class MainService : Service() {
                         translate("Share screen")
                     }
                     if (authorized) {
+                        TrustedStart.report(this, "helper connected")
                         if (!isFileTransfer && !isStart) {
-                            startCapture()
+                            if (!startCapture()) TrustedStart.report(this, "screen sharing failed to start")
                         }
                         onClientAuthorizedNotification(id, type, username, peerId)
                     } else {
+                        TrustedStart.report(this, "helper waiting to be let in (no or wrong password)")
                         loginRequestNotification(id, type, username, peerId)
                     }
                 } catch (e: JSONException) {
@@ -348,6 +350,8 @@ class MainService : Service() {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACT_STOP_SERVICE) {
             // RemoteControlReceiver: what the stop button does, the Rust side included.
+            TrustedStart.report(this, "stopped")
+            TrustedStart.active = false
             FFI.stopService()
             destroy()
             return START_NOT_STICKY
@@ -442,6 +446,7 @@ class MainService : Service() {
             return
         }
         Log.d(logTag, "MediaProjection stopped")
+        TrustedStart.report(this, "screen capture ended by Android")
         setMediaProjectionForegroundService(false)
         stopCapture()
         virtualDisplay?.release()
@@ -466,6 +471,7 @@ class MainService : Service() {
         }
         val hadProjection = mediaProjection != null
         if (!setMediaProjectionForegroundService(true)) {
+            TrustedStart.report(this, "screen capture allowed, but its foreground service could not start")
             if (!hadProjection) {
                 cancelMediaProjectionRecovery()
                 _isReady = false
@@ -476,6 +482,7 @@ class MainService : Service() {
         val projection =
             mediaProjectionManager.getMediaProjection(Activity.RESULT_OK, resultIntent)
         if (projection == null) {
+            TrustedStart.report(this, "screen capture allowed, but Android gave no projection")
             if (!hadProjection) {
                 cancelMediaProjectionRecovery()
                 _isReady = false
@@ -500,6 +507,7 @@ class MainService : Service() {
         mediaProjection = projection
         mediaProjectionCallback = callback
         _isReady = true
+        TrustedStart.report(this, "screen capture allowed, waiting for the helper")
         checkMediaPermission()
         if (restartCapture) {
             captureRestartPending = false
