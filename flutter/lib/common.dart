@@ -1603,11 +1603,18 @@ Future<void> initGlobalFFI() async {
   Get.put<FFI>(_globalFFI, permanent: true);
 }
 
+/// Varelo's Android build is called Varelo Remote on screen. Only what is shown: RustDesk's
+/// internal app name stays, since its config (and with it the device's ID) lives under it.
+const String vareloRemoteName = 'Varelo Remote';
+
+String _vareloName(String s) =>
+    isAndroid ? s.replaceAll('RustDesk', vareloRemoteName) : s;
+
 String translate(String name) {
   if (name.startsWith('Failed to') && name.contains(': ')) {
     return name.split(': ').map((x) => translate(x)).join(': ');
   }
-  return platformFFI.translate(name, localeName);
+  return _vareloName(platformFFI.translate(name, localeName));
 }
 
 // This function must be kept the same as the one in rust and sciter code.
@@ -3061,7 +3068,7 @@ int versionCmp(String v1, String v2) {
 }
 
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  final name = _vareloName(bind.mainGetAppNameSync());
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;
@@ -4227,7 +4234,7 @@ List<String> getPrinterNames() {
 String _appName = '';
 String get appName {
   if (_appName.isEmpty) {
-    _appName = bind.mainGetAppNameSync();
+    _appName = _vareloName(bind.mainGetAppNameSync());
   }
   return _appName;
 }

@@ -26,6 +26,9 @@ class HomePage extends StatefulWidget {
 
 class HomePageState extends State<HomePage> {
   var _selectedIndex = 0;
+  /// Where the app opens and Back returns to: "Share screen" on Android, as the Varelo build
+  /// lives on a phone that is helped, not one that helps (there "Start service" is).
+  var _homeIndex = 0;
   int get selectedIndex => _selectedIndex;
   final List<PageShape> _pages = [];
   int _chatPageTabIndex = -1;
@@ -55,6 +58,8 @@ class HomePageState extends State<HomePage> {
     if (isAndroid && !bind.isOutgoingOnly()) {
       _chatPageTabIndex = _pages.length;
       _pages.addAll([ChatPage(type: ChatPageType.mobileMain), ServerPage()]);
+      _homeIndex = _chatPageTabIndex + 1;
+      _selectedIndex = _homeIndex;
     }
     _pages.add(SettingsPage());
   }
@@ -63,9 +68,9 @@ class HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return WillPopScope(
         onWillPop: () async {
-          if (_selectedIndex != 0) {
+          if (_selectedIndex != _homeIndex) {
             setState(() {
-              _selectedIndex = 0;
+              _selectedIndex = _homeIndex;
             });
           } else {
             return true;
@@ -150,7 +155,7 @@ class HomePageState extends State<HomePage> {
         ],
       );
     }
-    return Text(bind.mainGetAppNameSync());
+    return Text(appName);
   }
 }
 
@@ -166,7 +171,7 @@ class WebHomePage extends StatelessWidget {
       // backgroundColor: MyTheme.grayBg,
       appBar: AppBar(
         centerTitle: true,
-        title: Text("${bind.mainGetAppNameSync()} (Preview)"),
+        title: Text("${appName} (Preview)"),
         actions: connectionPage.appBarActions,
       ),
       body: connectionPage,

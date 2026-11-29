@@ -129,7 +129,10 @@ sed -i '' -e 's/signingConfigs.release/signingConfigs.debug/g' flutter/android/a
 # Flutter hands Gradle Android Studio's own JDK and ignores JAVA_HOME; this file wins.
 echo "org.gradle.java.home=$JAVA_HOME" >> flutter/android/gradle.properties
 (cd flutter/android && ./gradlew --stop >/dev/null 2>&1 || true)
-(cd flutter && "$FLUTTER_APK" pub get && "$FLUTTER_APK" build apk --release --target-platform android-arm64 --split-per-abi)
+# Each build its own, rising version code (year, day, time): Android and launchers then see an
+# update (new icon, new name) instead of the same version again.
+BUILD_NUMBER=$(date +%y%j%H%M)
+(cd flutter && "$FLUTTER_APK" pub get && "$FLUTTER_APK" build apk --release --target-platform android-arm64 --split-per-abi --build-number "$BUILD_NUMBER")
 git checkout -- flutter/android/app/build.gradle flutter/android/gradle.properties
 
 step "Signing"
