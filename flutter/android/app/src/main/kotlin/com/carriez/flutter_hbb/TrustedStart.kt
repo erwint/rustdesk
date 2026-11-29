@@ -74,7 +74,7 @@ object TrustedStart {
     fun answerProjection(service: AccessibilityService) {
         if (SystemClock.elapsedRealtime() > projectionUntil) return
         systemUiEvents++
-        val label = runCatching { service.applicationInfo.loadLabel(service.packageManager).toString() }.getOrDefault("RustDesk")
+        val label = runCatching { service.applicationInfo.loadLabel(service.packageManager).toString() }.getOrDefault("Varelo Remote")
         val seen = mutableListOf<String>()
         for (window in service.windows) {
             val root = window.root ?: continue
