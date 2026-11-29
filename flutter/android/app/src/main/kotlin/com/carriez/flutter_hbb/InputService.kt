@@ -773,6 +773,18 @@ class InputService : AccessibilityService() {
         if (event.packageName == "com.android.systemui") TrustedStart.answerProjection(this)
     }
 
+    /**
+     * Window and content changes too, only while a trusted start waits for the screen capture
+     * question ([TrustedStart]): all day they would wake this service at every change on screen.
+     */
+    fun watchWindows(on: Boolean) = runCatching {
+        val info = serviceInfo ?: return@runCatching
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOWS_CHANGED or if (on) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        } else 0
+        setServiceInfo(info)
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         ctx = this

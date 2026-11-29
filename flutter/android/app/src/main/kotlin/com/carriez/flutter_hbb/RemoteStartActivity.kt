@@ -27,6 +27,7 @@ class RemoteStartActivity : Activity() {
         val caller = if (Build.VERSION.SDK_INT >= 34) launchedFromPackage else null
         if (caller == null || caller !in RemoteControlReceiver.TRUSTED) {
             Log.w(logTag, "ignored start from ${caller ?: "an unnamed app"}")
+            VareloReport.send(this, "start screen refused a start from ${caller ?: "an unnamed app"}")
             finish()
             return
         }
@@ -38,7 +39,10 @@ class RemoteStartActivity : Activity() {
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(it) else startService(it)
-        }.onFailure { Log.w(logTag, "start failed: $it") }
+        }.onFailure {
+            Log.w(logTag, "start failed: $it")
+            VareloReport.send(this, "start failed: ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}")
+        }
         // The service asks to share the screen from here; staying a moment keeps RustDesk in
         // the foreground until that question is up.
         android.os.Handler(mainLooper).postDelayed({ finish() }, 2_000)

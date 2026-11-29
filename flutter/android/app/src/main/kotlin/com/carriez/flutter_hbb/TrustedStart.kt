@@ -46,6 +46,7 @@ object TrustedStart {
         questionSeen = false
         lastWindows = ""
         active = true
+        InputService.ctx?.watchWindows(true)
         Log.i(logTag, "trusted start: answering the screen capture question")
         // Switched on in the settings is not the same as running: after a restart Android
         // may list it as on without binding it, and then nothing answers the question.
@@ -54,6 +55,7 @@ object TrustedStart {
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (armedAt != now || projectionUntil == 0L) return@postDelayed
             projectionUntil = 0L
+            InputService.ctx?.watchWindows(false)
             VareloReport.send(
                 app,
                 "capture question not answered in ${PROJECTION_MS / 1000} s: accessibility " +
@@ -85,6 +87,7 @@ object TrustedStart {
             if (button == null) continue
             if (click(service, button)) {
                 projectionUntil = 0L
+                (service as? InputService)?.watchWindows(false)
                 Log.i(logTag, "trusted start: agreed to screen capture")
                 VareloReport.send(service, "capture question answered (\"${button.text ?: button.viewIdResourceName ?: "button"}\")")
                 return

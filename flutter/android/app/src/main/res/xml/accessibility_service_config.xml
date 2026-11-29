@@ -1,5 +1,5 @@
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowsChanged|typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityEventTypes="typeWindowsChanged"
     android:isAccessibilityTool="true"
     android:canRetrieveWindowContent="true"
     android:accessibilityFlags="flagDefault"

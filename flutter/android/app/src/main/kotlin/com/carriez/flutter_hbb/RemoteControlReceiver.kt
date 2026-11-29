@@ -34,20 +34,28 @@ class RemoteControlReceiver : BroadcastReceiver() {
         }
         when (intent.action) {
             ACT_REMOTE_START -> {
-                if (!XXPermissions.isGranted(context, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, SYSTEM_ALERT_WINDOW)) {
+                // The accessibility service, bound by Android, may start the service and the
+                // capture question from the background without the two permissions below.
+                val input = InputService.ctx
+                if (input == null && !XXPermissions.isGranted(context, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, SYSTEM_ALERT_WINDOW)) {
                     Log.w(logTag, "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS or SYSTEM_ALERT_WINDOW is not granted")
+                    VareloReport.send(context, "broadcast start refused: accessibility not running, and no overlay or battery exception")
                     return
                 }
                 TrustedStart.arm(context)
+                val starter: Context = input ?: context
                 val it = Intent(context, MainService::class.java).apply {
                     action = ACT_INIT_MEDIA_PROJECTION_AND_SERVICE
                     // The same as after a boot: go online, then ask for the screen.
                     putExtra(EXT_INIT_FROM_BOOT, true)
                 }
                 runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(it)
-                    else context.startService(it)
-                }.onFailure { Log.w(logTag, "start failed: $it") }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) starter.startForegroundService(it)
+                    else starter.startService(it)
+                }.onFailure {
+                    Log.w(logTag, "start failed: $it")
+                    VareloReport.send(context, "broadcast start failed: ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}")
+                }
             }
             ACT_REMOTE_STOP -> runCatching {
                 context.startService(Intent(context, MainService::class.java).setAction(ACT_STOP_SERVICE))
