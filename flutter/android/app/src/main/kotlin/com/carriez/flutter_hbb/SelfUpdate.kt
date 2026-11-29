@@ -1,0 +1,161 @@
+package com.carriez.flutter_hbb
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.os.Build
+import android.util.Log
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Installs a new build of this app over itself, when the trusted app ([RemoteControlReceiver])
+ * says one is out: nobody near the phone can install one, and the helper can only do it
+ * during a remote help session that a broken build may not start.
+ *
+ * The APK comes from one fixed address only, must have the SHA-256 the trusted app passed,
+ * and Android itself accepts it only with this app's signature. Android 12 and newer let an
+ * app update itself without a question ([PackageInstaller.SessionParams.setRequireUserAction]);
+ * it needs "install unknown apps" for this app, granted once. Never while the service runs:
+ * the update would end the remote help.
+ */
+object SelfUpdate {
+    private const val logTag = "tagRemoteControl"
+    const val ACTION = "com.carriez.flutter_hbb.action.UPDATE"
+    const val EXTRA_SHA256 = "sha256"
+    /** Started by the helper: a question Android insists on may then come up on the phone. */
+    const val EXTRA_INTERACTIVE = "interactive"
+    private const val SOURCE = "https://ryowave.com/varelo/rustdesk-varelo.apk"
+    private const val MAX_BYTES = 200L * 1024 * 1024
+    private const val RESULT = "com.carriez.flutter_hbb.action.UPDATE_RESULT"
+
+    @Volatile private var busy = false
+
+    fun run(context: Context, sha256: String, interactive: Boolean) {
+        val app = context.applicationContext
+        val want = sha256.trim().lowercase()
+        if (!Regex("[0-9a-f]{64}").matches(want)) return VareloReport.send(app, "update refused: no valid SHA-256")
+        if (MainService.isRunning) return VareloReport.send(app, "update postponed: remote help is running")
+        if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
+            return VareloReport.send(app, "update needs \"install unknown apps\" allowed for this app")
+        }
+        if (busy) return
+        busy = true
+        Thread {
+            try {
+                if (sha(File(app.applicationInfo.sourceDir)) == want) {
+                    VareloReport.send(app, "update: already this build")
+                    return@Thread
+                }
+                val file = File(app.cacheDir, "update.apk")
+                download(file)
+                val got = sha(file)
+                if (got != want) {
+                    file.delete()
+                    VareloReport.send(app, "update refused: download is ${got.take(8)}, not ${want.take(8)}")
+                    return@Thread
+                }
+                VareloReport.send(app, "update downloaded (${file.length() / (1024 * 1024)} MB), installing ${want.take(8)}")
+                install(app, file, interactive)
+            } catch (e: Exception) {
+                Log.w(logTag, "update failed: $e")
+                VareloReport.send(app, "update failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
+            } finally {
+                busy = false
+            }
+        }.start()
+    }
+
+    private fun download(to: File) {
+        val c = URL(SOURCE).openConnection() as HttpURLConnection
+        c.connectTimeout = 20_000
+        c.readTimeout = 60_000
+        c.instanceFollowRedirects = false
+        try {
+            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+            var total = 0L
+            c.inputStream.use { input ->
+                to.outputStream().use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_BYTES) error("download too large")
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun sha(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun install(context: Context, file: File, interactive: Boolean) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(file.length())
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = installer.createSession(params)
+        installer.openSession(id).use { session ->
+            file.inputStream().use { input ->
+                session.openWrite("base.apk", 0, file.length()).use { out ->
+                    input.copyTo(out, 1 shl 16)
+                    session.fsync(out)
+                }
+            }
+            val result = Intent(RESULT).setPackage(context.packageName).putExtra(EXTRA_INTERACTIVE, interactive)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            session.commit(PendingIntent.getBroadcast(context, id, result, flags).intentSender)
+        }
+        file.delete()
+    }
+
+    /** The installer's answer. On success this process ends; [Replaced] reports the new build. */
+    class Result : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty().take(160)
+            when (status) {
+                PackageInstaller.STATUS_SUCCESS -> VareloReport.send(context, "update installed")
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    // Android wants a tap after all (Play Protect, or no unattended update here).
+                    // Only shown when the helper asked for the update, not out of the blue.
+                    val interactive = intent.getBooleanExtra(EXTRA_INTERACTIVE, false)
+                    VareloReport.send(context, "update needs a tap on the phone${if (interactive) ", asking" else ", not asked (automatic update)"}")
+                    if (interactive) {
+                        @Suppress("DEPRECATION")
+                        (intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))?.let {
+                            runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        }
+                    }
+                }
+                else -> VareloReport.send(context, "update failed: status $status $message")
+            }
+        }
+    }
+
+    /** This app was just replaced by a new build: said once it runs again. */
+    class Replaced : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+            val sha = runCatching { sha(File(context.applicationInfo.sourceDir)).take(8) }.getOrDefault("?")
+            VareloReport.send(context, "updated, apk $sha")
+        }
+    }
+}

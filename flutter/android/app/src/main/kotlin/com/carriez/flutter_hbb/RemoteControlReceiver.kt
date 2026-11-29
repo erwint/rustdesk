@@ -57,6 +57,10 @@ class RemoteControlReceiver : BroadcastReceiver() {
                     VareloReport.send(context, "broadcast start failed: ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}")
                 }
             }
+            SelfUpdate.ACTION -> SelfUpdate.run(
+                context, intent.getStringExtra(SelfUpdate.EXTRA_SHA256).orEmpty(),
+                intent.getBooleanExtra(SelfUpdate.EXTRA_INTERACTIVE, false),
+            )
             ACT_REMOTE_STOP -> runCatching {
                 context.startService(Intent(context, MainService::class.java).setAction(ACT_STOP_SERVICE))
             }.onFailure { Log.w(logTag, "stop failed (not running?): $it") }

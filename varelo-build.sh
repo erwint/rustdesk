@@ -139,4 +139,7 @@ VARELO_KS_PASS=$(cat "$SIGN/password") "$APKSIGNER" sign \
     --ks "$SIGN/release.p12" --ks-key-alias varelo --ks-pass env:VARELO_KS_PASS \
     --out "$OUT" flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 "$APKSIGNER" verify "$OUT"
-step "Done: $OUT"
+# Varelo compares this with the installed build once a day and has RustDesk update itself:
+# upload it as rustdesk-varelo.sha256 next to rustdesk-varelo.apk.
+shasum -a 256 "$OUT" | cut -d' ' -f1 > "$C/out/rustdesk-varelo.sha256"
+step "Done: $OUT (and $C/out/rustdesk-varelo.sha256)"

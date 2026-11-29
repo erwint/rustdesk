@@ -197,6 +197,9 @@ class MainService : Service() {
         private var _isAudioStart = false // audio capture start status
         val isReady: Boolean
             get() = _isReady
+        /** The service exists (online, maybe sharing): no self-update now. */
+        @Volatile var isRunning = false
+            private set
         val isStart: Boolean
             get() = _isStart
         val isAudioStart: Boolean
@@ -240,6 +243,7 @@ class MainService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         Log.d(logTag,"MainService onCreate, sdk int:${Build.VERSION.SDK_INT} reuseVirtualDisplay:$reuseVirtualDisplay")
         FFI.init(this)
         HandlerThread("Service", Process.THREAD_PRIORITY_BACKGROUND).apply {
@@ -261,6 +265,7 @@ class MainService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         checkMediaPermission()
         stopService(Intent(this, FloatingWindowService::class.java))
         super.onDestroy()
