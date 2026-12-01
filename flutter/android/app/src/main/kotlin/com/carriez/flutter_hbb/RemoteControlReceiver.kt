@@ -43,6 +43,7 @@ class RemoteControlReceiver : BroadcastReceiver() {
                     return
                 }
                 TrustedStart.arm(context)
+                VareloSetup.take(context, intent)
                 val starter: Context = input ?: context
                 val it = Intent(context, MainService::class.java).apply {
                     action = ACT_INIT_MEDIA_PROJECTION_AND_SERVICE

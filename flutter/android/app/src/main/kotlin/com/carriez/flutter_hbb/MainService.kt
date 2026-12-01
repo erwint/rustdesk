@@ -257,10 +257,23 @@ class MainService : Service() {
 
         // keep the config dir same with flutter
         val prefs = applicationContext.getSharedPreferences(KEY_SHARED_PREFERENCES, FlutterActivity.MODE_PRIVATE)
-        val configPath = prefs.getString(KEY_APP_DIR_CONFIG_PATH, "") ?: ""
+        val stored = prefs.getString(KEY_APP_DIR_CONFIG_PATH, "") ?: ""
+        // Varelo: the UI leaves its directory here when it starts. Started by Varelo before the
+        // UI ever ran (or with that entry gone), the Rust side got "" and kept its config in
+        // memory only: a new ID at every start, server and password gone. The UI's directory is
+        // Flutter's data directory, which is known without it.
+        val configPath = stored.ifEmpty { getDir("flutter", MODE_PRIVATE).absolutePath }
+        val configFile = java.io.File(configPath, "RustDesk.toml")
+        VareloReport.send(
+            this,
+            "config ${if (stored.isEmpty()) "dir not stored, using $configPath" else "dir $configPath"}, " +
+                if (configFile.exists()) "config file there" else "no config file yet",
+        )
         val homePath = applicationContext.getExternalFilesDir(null)?.absolutePath
             ?: applicationContext.filesDir.absolutePath
         FFI.startServer(configPath, homePath, "")
+        // A setup a trusted start brought along: now that the Rust side has its config directory.
+        VareloSetup.apply(this)
 
         createForegroundNotification()
     }
@@ -367,6 +380,8 @@ class MainService : Service() {
                 FFI.startService()
                 // Online from here on; the notification saying so may be blocked.
                 TrustedStart.report(this, "service started, online")
+                // Its ID, for the family: a reinstall gives a new one, which they would not know.
+                if (TrustedStart.active) VareloSetup.reportId(this)
             }
             Log.d(logTag, "service starting: ${startId}:${Thread.currentThread()}")
             val mediaProjectionManager =

@@ -137,7 +137,8 @@ object SelfUpdate {
                     // Android wants a tap after all (Play Protect, or no unattended update here).
                     // Only shown when the helper asked for the update, not out of the blue.
                     val interactive = intent.getBooleanExtra(EXTRA_INTERACTIVE, false)
-                    VareloReport.send(context, "update needs a tap on the phone${if (interactive) ", asking" else ", not asked (automatic update)"}")
+                    // Android's own reason, if it gives one, says why the silent update was not allowed.
+                    VareloReport.send(context, "update needs a tap on the phone${if (message.isNotEmpty()) " ($message)" else ""}${if (interactive) ", asking" else ", not asked (automatic update)"}")
                     if (interactive) {
                         @Suppress("DEPRECATION")
                         (intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))?.let {

@@ -3193,4 +3193,64 @@ pub mod server_side {
     ) -> jboolean {
         jboolean::from(crate::server::is_clipboard_service_ok())
     }
+
+    fn jni_string(env: &mut JNIEnv, s: &JString) -> String {
+        env.get_string(s).map(|s| s.into()).unwrap_or_default()
+    }
+
+    /// Varelo: the server setup and permanent password a trusted app sends, applied as the
+    /// settings page applies them, so remote help keeps working after its settings were
+    /// lost (a reinstall) without anyone at the phone. Empty values leave a setting as it is.
+    /// The password is set only where none is, or with [force] (the family changed it):
+    /// setting one revokes trusted devices, so not on every start.
+    /// Returns what changed, for the trusted app's diagnosis; never the password.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_applyVareloSetup(
+        env: JNIEnv,
+        _class: JClass,
+        host: JString,
+        relay: JString,
+        key: JString,
+        password: JString,
+        force: jboolean,
+    ) -> jstring {
+        let mut env = env;
+        let host = jni_string(&mut env, &host).trim().trim_end_matches('/').to_owned();
+        let relay = jni_string(&mut env, &relay).trim().trim_end_matches('/').to_owned();
+        let key = jni_string(&mut env, &key).trim().to_owned();
+        let password = jni_string(&mut env, &password);
+        let mut changed: Vec<&str> = vec![];
+        // Relay and key before the server: setting the server reconnects, with them.
+        if !relay.is_empty() && relay != config::Config::get_option("relay-server") {
+            crate::ui_interface::set_option("relay-server".into(), relay);
+            changed.push("relay");
+        }
+        if !key.is_empty() && key != config::Config::get_option("key") {
+            crate::ui_interface::set_option("key".into(), key);
+            changed.push("key");
+        }
+        if !host.is_empty() && host != config::Config::get_option("custom-rendezvous-server") {
+            // Reconnects to the new server (and tests it), as the settings page does.
+            hbb_common::allow_err!(super::main_set_option("custom-rendezvous-server".into(), host));
+            changed.push("server");
+        } else if !changed.is_empty() {
+            crate::rendezvous_mediator::RendezvousMediator::restart();
+        }
+        if !password.is_empty() && (force != 0 || !config::Config::has_local_permanent_password()) {
+            if crate::ui_interface::set_permanent_password_with_result(password) {
+                changed.push("password");
+            } else {
+                changed.push("password refused");
+            }
+        }
+        let res = if changed.is_empty() { "unchanged".to_owned() } else { changed.join(", ") };
+        log::info!("varelo setup: {}", res);
+        env.new_string(res).unwrap_or_default().into_raw()
+    }
+
+    /// Varelo: this device's ID, which the trusted app keeps so the family need not type it.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_getMyId(env: JNIEnv, _class: JClass) -> jstring {
+        env.new_string(crate::ui_interface::get_id()).unwrap_or_default().into_raw()
+    }
 }

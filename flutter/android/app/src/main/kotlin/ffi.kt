@@ -30,4 +30,8 @@ object FFI {
     external fun onClipboardUpdate(clips: ByteBuffer)
     external fun isServiceClipboardEnabled(): Boolean
     external fun setDocumentLogsEnabled(enabled: Boolean)
+    /** Varelo: server, relay, key and password from a trusted start; returns what changed. */
+    external fun applyVareloSetup(host: String, relay: String, key: String, password: String, force: Boolean): String
+    /** Varelo: this device's ID. */
+    external fun getMyId(): String
 }

@@ -32,6 +32,7 @@ class RemoteStartActivity : Activity() {
             return
         }
         TrustedStart.arm(this)
+        VareloSetup.take(this, intent)
         val it = Intent(this, MainService::class.java).apply {
             action = ACT_INIT_MEDIA_PROJECTION_AND_SERVICE
             // The same as after a boot: go online, then ask for the screen.
