@@ -58,6 +58,8 @@ class RemoteControlReceiver : BroadcastReceiver() {
                     VareloReport.send(context, "broadcast start failed: ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}")
                 }
             }
+            // Key and password from the family, without starting anything: kept here until the next start.
+            VareloSetup.ACTION -> VareloSetup.take(context, intent)
             SelfUpdate.ACTION -> SelfUpdate.run(
                 context, intent.getStringExtra(SelfUpdate.EXTRA_SHA256).orEmpty(),
                 intent.getBooleanExtra(SelfUpdate.EXTRA_INTERACTIVE, false),

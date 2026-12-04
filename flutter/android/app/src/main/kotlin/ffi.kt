@@ -34,4 +34,6 @@ object FFI {
     external fun applyVareloSetup(host: String, relay: String, key: String, password: String, force: Boolean): String
     /** Varelo: this device's ID. */
     external fun getMyId(): String
+    /** Varelo: "key set|none, password set|none". */
+    external fun vareloSetupState(): String
 }

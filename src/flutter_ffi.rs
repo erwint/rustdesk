@@ -3248,6 +3248,19 @@ pub mod server_side {
         env.new_string(res).unwrap_or_default().into_raw()
     }
 
+    /// Varelo: whether a server key and a permanent password are set (never what they are).
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_vareloSetupState(env: JNIEnv, _class: JClass) -> jstring {
+        let key = !config::Config::get_option("key").is_empty();
+        let password = config::Config::has_local_permanent_password();
+        let res = format!(
+            "key {}, password {}",
+            if key { "set" } else { "none" },
+            if password { "set" } else { "none" }
+        );
+        env.new_string(res).unwrap_or_default().into_raw()
+    }
+
     /// Varelo: this device's ID, which the trusted app keeps so the family need not type it.
     #[no_mangle]
     pub unsafe extern "system" fn Java_ffi_FFI_getMyId(env: JNIEnv, _class: JClass) -> jstring {
