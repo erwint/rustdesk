@@ -256,13 +256,8 @@ class MainService : Service() {
         initNotification()
 
         // keep the config dir same with flutter
-        val prefs = applicationContext.getSharedPreferences(KEY_SHARED_PREFERENCES, FlutterActivity.MODE_PRIVATE)
-        val stored = prefs.getString(KEY_APP_DIR_CONFIG_PATH, "") ?: ""
-        // Varelo: the UI leaves its directory here when it starts. Started by Varelo before the
-        // UI ever ran (or with that entry gone), the Rust side got "" and kept its config in
-        // memory only: a new ID at every start, server and password gone. The UI's directory is
-        // Flutter's data directory, which is known without it.
-        val configPath = stored.ifEmpty { getDir("flutter", MODE_PRIVATE).absolutePath }
+        val stored = VareloSetup.storedConfigDir(this)
+        val configPath = VareloSetup.configDir(this)
         val configFile = java.io.File(configPath, "RustDesk.toml")
         VareloReport.send(
             this,
@@ -272,8 +267,6 @@ class MainService : Service() {
         val homePath = applicationContext.getExternalFilesDir(null)?.absolutePath
             ?: applicationContext.filesDir.absolutePath
         FFI.startServer(configPath, homePath, "")
-        // A setup a trusted start brought along: now that the Rust side has its config directory.
-        VareloSetup.apply(this)
 
         createForegroundNotification()
     }

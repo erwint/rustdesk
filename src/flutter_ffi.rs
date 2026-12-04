@@ -3208,6 +3208,8 @@ pub mod server_side {
     pub unsafe extern "system" fn Java_ffi_FFI_applyVareloSetup(
         env: JNIEnv,
         _class: JClass,
+        app_dir: JString,
+        live: jboolean,
         host: JString,
         relay: JString,
         key: JString,
@@ -3215,6 +3217,13 @@ pub mod server_side {
         force: jboolean,
     ) -> jstring {
         let mut env = env;
+        // Without the service the config directory may not be set yet: RustDesk reads its
+        // config from there once, at first use, and an empty one keeps it in memory only.
+        let app_dir = jni_string(&mut env, &app_dir);
+        if config::APP_DIR.read().unwrap().is_empty() && !app_dir.is_empty() {
+            *config::APP_DIR.write().unwrap() = app_dir;
+        }
+        let live = live != 0;
         let host = jni_string(&mut env, &host).trim().trim_end_matches('/').to_owned();
         let relay = jni_string(&mut env, &relay).trim().trim_end_matches('/').to_owned();
         let key = jni_string(&mut env, &key).trim().to_owned();
@@ -3230,10 +3239,15 @@ pub mod server_side {
             changed.push("key");
         }
         if !host.is_empty() && host != config::Config::get_option("custom-rendezvous-server") {
-            // Reconnects to the new server (and tests it), as the settings page does.
-            hbb_common::allow_err!(super::main_set_option("custom-rendezvous-server".into(), host));
+            // Running: reconnects to the new server (and tests it), as the settings page does.
+            // Not running: only written down, the next start uses it.
+            if live {
+                hbb_common::allow_err!(super::main_set_option("custom-rendezvous-server".into(), host));
+            } else {
+                crate::ui_interface::set_option("custom-rendezvous-server".into(), host);
+            }
             changed.push("server");
-        } else if !changed.is_empty() {
+        } else if live && !changed.is_empty() {
             crate::rendezvous_mediator::RendezvousMediator::restart();
         }
         if !password.is_empty() && (force != 0 || !config::Config::has_local_permanent_password()) {

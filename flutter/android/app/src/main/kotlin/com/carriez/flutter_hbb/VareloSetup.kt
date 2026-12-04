@@ -9,12 +9,12 @@ import ffi.FFI
  * The setup a trusted app ([RemoteControlReceiver.TRUSTED]) sends: ID server and relay with
  * each start, so a reinstall that lost them does not leave the phone unreachable, and the
  * server key and permanent password once, when the family sets them ([ACTION], which starts
- * nothing). The trusted app does not keep key or password: this app is where they live.
+ * nothing). The trusted app does not keep key or password: they go straight into this app's
+ * own RustDesk config, whether the service runs or not, and live only there.
  *
- * Only from a trusted sender, never from a link or another app. Kept in this app's private
- * storage until the service has its config directory (the Rust side reads its config from
- * there), then applied and deleted. This device's ID and whether key and password are set
- * go back to the trusted app, so the family need not type the ID and can see what is missing.
+ * Only from a trusted sender, never from a link or another app. This device's ID and whether
+ * key and password are set go back to the trusted app, so the family need not type the ID and
+ * can see what is missing.
  */
 object VareloSetup {
     private const val logTag = "tagRemoteControl"
@@ -26,47 +26,44 @@ object VareloSetup {
     const val EXTRA_PASSWORD = "com.ryowave.varelo.remote.PASSWORD"
     /** The family changed the password: set it even though one is set. */
     const val EXTRA_FORCE = "com.ryowave.varelo.remote.FORCE_PASSWORD"
-    private const val PREFS = "varelo_setup"
+
+    /** Where the UI said its config lives; empty until the UI has run once. */
+    fun storedConfigDir(context: Context): String =
+        context.applicationContext.getSharedPreferences(KEY_SHARED_PREFERENCES, Context.MODE_PRIVATE)
+            .getString(KEY_APP_DIR_CONFIG_PATH, "").orEmpty()
 
     /**
-     * From a trusted start or [ACTION]: merged into what is waiting (a later start brings only
-     * the server, which must not drop a key still waiting), applied now if the service runs.
+     * The config directory. Started by Varelo before the UI ever ran (or with that entry gone),
+     * the Rust side got "" and kept its config in memory only: a new ID at every start, server
+     * and password gone. The UI's directory is Flutter's data directory, known without it.
      */
-    fun take(context: Context, intent: Intent) {
-        val got = listOf(EXTRA_HOST, EXTRA_RELAY, EXTRA_KEY, EXTRA_PASSWORD)
-            .mapNotNull { k -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() }?.let { k to it } }
-        if (got.isEmpty()) return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.edit().apply {
-            got.forEach { (k, v) -> putString(k, v) }
-            if (intent.hasExtra(EXTRA_PASSWORD)) putBoolean(EXTRA_FORCE, intent.getBooleanExtra(EXTRA_FORCE, false))
-        }.commit()
-        if (intent.action == ACTION) {
-            val what = got.map { it.first }.filter { it == EXTRA_KEY || it == EXTRA_PASSWORD }
-                .joinToString(", ") { if (it == EXTRA_KEY) "key" else "password" }
-            VareloReport.send(context, "setup received: $what${if (MainService.isRunning) "" else ", for the next start"}")
-        }
-        if (MainService.isRunning) apply(context)
-    }
+    fun configDir(context: Context): String =
+        storedConfigDir(context).ifEmpty { context.applicationContext.getDir("flutter", Context.MODE_PRIVATE).absolutePath }
 
-    /** The service has started the Rust side with its config directory: the setup, if any. */
-    fun apply(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        fun get(k: String) = prefs.getString(k, "").orEmpty()
-        if (prefs.all.isEmpty()) return
+    /** From a trusted start or [ACTION]: written to the config at once. */
+    fun take(context: Context, intent: Intent) {
+        fun get(k: String) = intent.getStringExtra(k).orEmpty()
+        if (listOf(EXTRA_HOST, EXTRA_RELAY, EXTRA_KEY, EXTRA_PASSWORD).all { get(it).isEmpty() }) return
         val changed = runCatching {
-            FFI.applyVareloSetup(get(EXTRA_HOST), get(EXTRA_RELAY), get(EXTRA_KEY), get(EXTRA_PASSWORD), prefs.getBoolean(EXTRA_FORCE, false))
+            FFI.applyVareloSetup(
+                configDir(context), MainService.isRunning,
+                get(EXTRA_HOST), get(EXTRA_RELAY), get(EXTRA_KEY), get(EXTRA_PASSWORD), intent.getBooleanExtra(EXTRA_FORCE, false),
+            )
         }.getOrElse { "failed: ${it.javaClass.simpleName}" }
-        // Applied (or refused): nothing secret stays outside RustDesk's own config.
-        prefs.edit().clear().commit()
         Log.i(logTag, "setup: $changed")
         if (changed != "unchanged") VareloReport.send(context, "setup: $changed")
+        // Asked for directly: say what it has now, as a start would.
+        if (intent.action == ACTION) reportState(context)
     }
 
     /** This device's ID, and whether key and password are set, for the trusted app. */
     fun reportId(context: Context) {
         val id = runCatching { FFI.getMyId() }.getOrDefault("")
         if (id.isNotBlank()) VareloReport.send(context, "id $id")
+        reportState(context)
+    }
+
+    private fun reportState(context: Context) {
         runCatching { FFI.vareloSetupState() }.getOrNull()?.let { VareloReport.send(context, "setup state: $it") }
     }
 }
