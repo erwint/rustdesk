@@ -61,6 +61,8 @@ object VareloSetup {
         val id = runCatching { FFI.getMyId() }.getOrDefault("")
         if (id.isNotBlank()) VareloReport.send(context, "id $id")
         reportState(context)
+        // Whether the server accepted this device comes a few seconds after going online.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ reportState(context) }, 15_000)
     }
 
     private fun reportState(context: Context) {

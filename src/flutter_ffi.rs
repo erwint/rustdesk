@@ -3265,11 +3265,28 @@ pub mod server_side {
     /// Varelo: whether a server key and a permanent password are set (never what they are).
     #[no_mangle]
     pub unsafe extern "system" fn Java_ffi_FFI_vareloSetupState(env: JNIEnv, _class: JClass) -> jstring {
-        let key = !config::Config::get_option("key").is_empty();
+        use hbb_common::sha2::{Digest, Sha256};
+        // Server and relay are no secret; the key only as the start of its SHA-256, to compare
+        // with the server's own without printing it; the password only whether there is one.
+        let server = config::Config::get_option("custom-rendezvous-server");
+        let relay = config::Config::get_option("relay-server");
+        let key = config::Config::get_option("key");
+        let key = if key.is_empty() {
+            "none".to_owned()
+        } else {
+            let h = Sha256::digest(key.as_bytes());
+            format!("set (sha256 {:02x}{:02x}{:02x}{:02x})", h[0], h[1], h[2], h[3])
+        };
         let password = config::Config::has_local_permanent_password();
+        // The rendezvous server's latency once it answers; 0 while not connected.
+        let online = if config::get_online_state() > 0 { "online" } else { "offline" };
         let res = format!(
-            "key {}, password {}",
-            if key { "set" } else { "none" },
+            "server {}, relay {}, {}, {}, key {}, password {}",
+            if server.is_empty() { "public" } else { &server },
+            if relay.is_empty() { "from server" } else { &relay },
+            online,
+            if config::Config::get_key_confirmed() { "accepted" } else { "not accepted" },
+            key,
             if password { "set" } else { "none" }
         );
         env.new_string(res).unwrap_or_default().into_raw()
