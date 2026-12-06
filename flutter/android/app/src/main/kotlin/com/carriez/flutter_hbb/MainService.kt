@@ -523,6 +523,20 @@ class MainService : Service() {
         mediaProjection = projection
         mediaProjectionCallback = callback
         _isReady = true
+        // Varelo: Android 14+ rejects a projection whose virtual display comes minutes later, when
+        // the helper connects ("screen sharing failed to start", then a second question nobody
+        // answers). Made now, paused without a surface; a connection only sets its surface.
+        if (reuseVirtualDisplay && virtualDisplay == null) {
+            try {
+                updateScreenInfo(resources.configuration.orientation)
+                virtualDisplay = projection.createVirtualDisplay(
+                    "RustDeskVD", SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.dpi,
+                    VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, null,
+                )
+            } catch (e: Exception) {
+                TrustedStart.report(this, "screen capture display not made: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
+            }
+        }
         TrustedStart.report(this, "screen capture allowed, waiting for the helper")
         checkMediaPermission()
         if (restartCapture) {
@@ -606,6 +620,7 @@ class MainService : Service() {
         }
         if (mediaProjection == null) {
             Log.w(logTag, "startCapture fail,mediaProjection is null")
+            TrustedStart.report(this, "screen capture: no projection (Android ended it, or it was never given)")
             return false
         }
         captureRestartInVoiceCall = inVoiceCall
@@ -776,6 +791,7 @@ class MainService : Service() {
                 )
                 if (display == null) {
                     Log.e(logTag, "createOrSetVirtualDisplay failed")
+                    TrustedStart.report(this, "screen capture display not made (null)")
                     handleVirtualDisplayFailure()
                 } else {
                     virtualDisplay = display
@@ -784,6 +800,7 @@ class MainService : Service() {
             }
         } catch (e: SecurityException) {
             Log.w(logTag, "createOrSetVirtualDisplay: got SecurityException", e)
+            TrustedStart.report(this, "screen capture display refused: ${e.message.orEmpty().take(160)}")
             handleVirtualDisplayFailure()
         }
     }
