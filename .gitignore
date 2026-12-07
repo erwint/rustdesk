@@ -60,3 +60,6 @@ flutter/web/
 /third_party/libdrmtap/
 # Local git worktrees
 .worktrees/
+
+# Android developer verification token (see flutter/android/app/src/main/assets/README.md)
+flutter/android/app/src/main/assets/adi-registration.properties
