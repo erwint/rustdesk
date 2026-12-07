@@ -21,6 +21,8 @@
     <!-- SelfUpdate: new builds installed over this one, without a question on Android 12+. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- SelfUpdate downloads through the download manager, without its notification. -->
+    <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
 
     <queries>
         <intent>
@@ -79,6 +81,13 @@
         <receiver
             android:name=".SelfUpdate$Result"
             android:exported="false" />
+        <receiver
+            android:name=".SelfUpdate$Done"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".SelfUpdate$Replaced"
             android:exported="true">

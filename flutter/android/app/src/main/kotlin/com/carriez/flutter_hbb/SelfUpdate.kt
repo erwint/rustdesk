@@ -1,15 +1,15 @@
 package com.carriez.flutter_hbb
 
+import android.app.DownloadManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /**
@@ -33,8 +33,15 @@ object SelfUpdate {
     private const val MAX_BYTES = 200L * 1024 * 1024
     private const val RESULT = "com.carriez.flutter_hbb.action.UPDATE_RESULT"
 
-    @Volatile private var busy = false
+    private const val PREFS = "self_update"
+    private const val FILE = "update.apk"
 
+    /**
+     * Hands the download to Android's download manager and returns: started from a broadcast,
+     * this app is in the background, where Android (15+, and Samsung's sleeping apps) soon
+     * cuts its network ("SocketException Software caused connection abort"). The download
+     * manager is not bound by that; [Done] checks and installs once it has the file.
+     */
     fun run(context: Context, sha256: String, interactive: Boolean) {
         val app = context.applicationContext
         val want = sha256.trim().lowercase()
@@ -43,55 +50,73 @@ object SelfUpdate {
         if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
             return VareloReport.send(app, "update needs \"install unknown apps\" allowed for this app")
         }
-        if (busy) return
-        busy = true
-        Thread {
-            try {
-                if (sha(File(app.applicationInfo.sourceDir)) == want) {
-                    VareloReport.send(app, "update: already this build")
-                    return@Thread
-                }
-                val file = File(app.cacheDir, "update.apk")
-                download(file)
-                val got = sha(file)
-                if (got != want) {
-                    file.delete()
-                    VareloReport.send(app, "update refused: download is ${got.take(8)}, not ${want.take(8)}")
-                    return@Thread
-                }
-                VareloReport.send(app, "update downloaded (${file.length() / (1024 * 1024)} MB), installing ${want.take(8)}")
-                install(app, file, interactive)
-            } catch (e: Exception) {
-                Log.w(logTag, "update failed: $e")
-                VareloReport.send(app, "update failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
-            } finally {
-                busy = false
-            }
-        }.start()
+        val dm = app.getSystemService(DownloadManager::class.java)
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // An earlier one goes first, file and all, so the new one gets the same name.
+        prefs.getLong("id", -1L).takeIf { it >= 0 }?.let { runCatching { dm.remove(it) } }
+        file(app)?.delete()
+        val id = runCatching {
+            dm.enqueue(
+                DownloadManager.Request(Uri.parse(SOURCE))
+                    .setDestinationInExternalFilesDir(app, null, FILE)
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN),
+            )
+        }.getOrElse {
+            Log.w(logTag, "update download not started: $it")
+            return VareloReport.send(app, "update failed: download not started, ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}")
+        }
+        prefs.edit().putLong("id", id).putString("sha", want).putBoolean("interactive", interactive).apply()
+        VareloReport.send(app, "update downloading")
     }
 
-    private fun download(to: File) {
-        val c = URL(SOURCE).openConnection() as HttpURLConnection
-        c.connectTimeout = 20_000
-        c.readTimeout = 60_000
-        c.instanceFollowRedirects = false
-        try {
-            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
-            var total = 0L
-            c.inputStream.use { input ->
-                to.outputStream().use { out ->
-                    val buf = ByteArray(1 shl 16)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (total > MAX_BYTES) error("download too large")
-                        out.write(buf, 0, n)
+    private fun file(context: Context): File? = context.getExternalFilesDir(null)?.let { File(it, FILE) }
+
+    /** The download manager is done (also when it failed): check the file, then install it. */
+    class Done : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id < 0 || id != prefs.getLong("id", -2L)) return
+            val want = prefs.getString("sha", null) ?: return
+            val interactive = prefs.getBoolean("interactive", false)
+            prefs.edit().remove("id").apply()
+            // Up to a minute before Android may freeze this process: enough to check and hand over.
+            val pending = goAsync()
+            Thread {
+                try {
+                    val dm = app.getSystemService(DownloadManager::class.java)
+                    val (status, reason) = dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                        if (!c.moveToFirst()) -1 to 0
+                        else c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) to c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                     }
+                    val file = file(app)
+                    if (status != DownloadManager.STATUS_SUCCESSFUL || file == null || !file.exists()) {
+                        VareloReport.send(app, "update failed: download status $status, reason $reason")
+                        return@Thread
+                    }
+                    if (file.length() > MAX_BYTES) error("download too large")
+                    if (sha(File(app.applicationInfo.sourceDir)) == want) {
+                        file.delete()
+                        VareloReport.send(app, "update: already this build")
+                        return@Thread
+                    }
+                    val got = sha(file)
+                    if (got != want) {
+                        file.delete()
+                        VareloReport.send(app, "update refused: download is ${got.take(8)}, not ${want.take(8)}")
+                        return@Thread
+                    }
+                    VareloReport.send(app, "update downloaded (${file.length() / (1024 * 1024)} MB), installing ${want.take(8)}")
+                    install(app, file, interactive)
+                } catch (e: Exception) {
+                    Log.w(logTag, "update failed: $e")
+                    VareloReport.send(app, "update failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
+                } finally {
+                    pending.finish()
                 }
-            }
-        } finally {
-            c.disconnect()
+            }.start()
         }
     }
 
