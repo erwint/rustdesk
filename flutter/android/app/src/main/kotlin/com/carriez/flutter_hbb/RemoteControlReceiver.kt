@@ -5,6 +5,7 @@ import android.Manifest.permission.SYSTEM_ALERT_WINDOW
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.hjq.permissions.XXPermissions
@@ -63,6 +64,10 @@ class RemoteControlReceiver : BroadcastReceiver() {
             SelfUpdate.ACTION -> SelfUpdate.run(
                 context, intent.getStringExtra(SelfUpdate.EXTRA_SHA256).orEmpty(),
                 intent.getBooleanExtra(SelfUpdate.EXTRA_INTERACTIVE, false),
+                // Varelo's own download of the build, when it managed one (it granted us read access).
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(SelfUpdate.EXTRA_APK, Uri::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra(SelfUpdate.EXTRA_APK),
+                this,
             )
             ACT_REMOTE_STOP -> runCatching {
                 context.startService(Intent(context, MainService::class.java).setAction(ACT_STOP_SERVICE))

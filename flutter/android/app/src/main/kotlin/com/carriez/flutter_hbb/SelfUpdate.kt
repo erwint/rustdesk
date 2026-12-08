@@ -29,6 +29,8 @@ object SelfUpdate {
     const val EXTRA_SHA256 = "sha256"
     /** Started by the helper: a question Android insists on may then come up on the phone. */
     const val EXTRA_INTERACTIVE = "interactive"
+    /** Varelo's download of the build: a content URI Varelo granted us read access to. */
+    const val EXTRA_APK = "apk"
     private const val SOURCE = "https://ryowave.com/varelo/rustdesk-varelo.apk"
     private const val MAX_BYTES = 200L * 1024 * 1024
     private const val RESULT = "com.carriez.flutter_hbb.action.UPDATE_RESULT"
@@ -42,7 +44,7 @@ object SelfUpdate {
      * cuts its network ("SocketException Software caused connection abort"). The download
      * manager is not bound by that; [Done] checks and installs once it has the file.
      */
-    fun run(context: Context, sha256: String, interactive: Boolean) {
+    fun run(context: Context, sha256: String, interactive: Boolean, apk: Uri? = null, receiver: BroadcastReceiver? = null) {
         val app = context.applicationContext
         val want = sha256.trim().lowercase()
         if (!Regex("[0-9a-f]{64}").matches(want)) return VareloReport.send(app, "update refused: no valid SHA-256")
@@ -55,17 +57,33 @@ object SelfUpdate {
         // What became of the last attempt, if Android never answered it (the diagnosis showed
         // "installing" and nothing after).
         reportSessions(app)
+        if (apk != null && receiver != null) return fromVarelo(receiver, app, want, interactive, apk)
         // The same build already on its way: let that download finish rather than start over.
-        val running = prefs.getLong("id", -1L).takeIf { it >= 0 && prefs.getString("sha", null) == want }?.let { id ->
+        val (running, reason, done) = prefs.getLong("id", -1L).takeIf { it >= 0 && prefs.getString("sha", null) == want }?.let { id ->
             runCatching {
                 dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
-                    if (c.moveToFirst()) c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else -1
+                    if (!c.moveToFirst()) Triple(-1, 0, 0L)
+                    else Triple(
+                        c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                        c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),
+                        c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                    )
                 }
-            }.getOrDefault(-1)
-        }
+            }.getOrDefault(Triple(-1, 0, 0L))
+        } ?: Triple(-1, 0, 0L)
         if (running == DownloadManager.STATUS_PENDING || running == DownloadManager.STATUS_RUNNING || running == DownloadManager.STATUS_PAUSED) {
             if (interactive) prefs.edit().putBoolean("interactive", true).apply()
-            return VareloReport.send(app, "update already downloading (status $running)")
+            val state = when (running) {
+                DownloadManager.STATUS_PENDING -> "waiting to start"
+                DownloadManager.STATUS_RUNNING -> "running"
+                else -> "paused, " + when (reason) {
+                    DownloadManager.PAUSED_WAITING_TO_RETRY -> "retrying after an error"
+                    DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "waiting for the network"
+                    DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "waiting for Wi-Fi"
+                    else -> "reason $reason"
+                }
+            }
+            return VareloReport.send(app, "update already downloading: $state, ${done / (1024 * 1024)} MB so far")
         }
         // The same build already downloaded and checked: install it again, without downloading.
         val have = file(app)
@@ -140,21 +158,7 @@ object SelfUpdate {
                         VareloReport.send(app, "update failed: download status $status, reason $reason")
                         return@Thread
                     }
-                    if (file.length() > MAX_BYTES) error("download too large")
-                    if (sha(File(app.applicationInfo.sourceDir)) == want) {
-                        file.delete()
-                        VareloReport.send(app, "update: already this build")
-                        return@Thread
-                    }
-                    val got = sha(file)
-                    if (got != want) {
-                        file.delete()
-                        VareloReport.send(app, "update refused: download is ${got.take(8)}, not ${want.take(8)}")
-                        return@Thread
-                    }
-                    prefs.edit().putString("ready", want).apply()
-                    VareloReport.send(app, "update downloaded (${file.length() / (1024 * 1024)} MB), installing ${want.take(8)}")
-                    install(app, file, interactive)
+                    checkAndInstall(app, file, want, interactive, "downloaded")
                 } catch (e: Exception) {
                     Log.w(logTag, "update failed: $e")
                     VareloReport.send(app, "update failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
@@ -163,6 +167,74 @@ object SelfUpdate {
                 }
             }.start()
         }
+    }
+
+    /** The file has the build that was asked for, and is not the one running: install it. */
+    private fun checkAndInstall(app: Context, file: File, want: String, interactive: Boolean, how: String) {
+        if (file.length() > MAX_BYTES) error("file too large")
+        if (sha(File(app.applicationInfo.sourceDir)) == want) {
+            file.delete()
+            VareloReport.send(app, "update: already this build")
+            return
+        }
+        val got = sha(file)
+        if (got != want) {
+            file.delete()
+            VareloReport.send(app, "update refused: file is ${got.take(8)}, not ${want.take(8)}")
+            return
+        }
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("ready", want).apply()
+        VareloReport.send(app, "update $how (${file.length() / (1024 * 1024)} MB), installing ${want.take(8)}")
+        install(app, file, interactive)
+    }
+
+    /**
+     * Varelo downloaded the build and passes it as a content URI it granted us read access to:
+     * no network needed here, so a locked, dozing phone installs it as well (our own download,
+     * a job of a rarely used app, waited for hours there). Copied while the broadcast lasts,
+     * then checked and installed like our own download.
+     */
+    private fun fromVarelo(receiver: BroadcastReceiver, app: Context, want: String, interactive: Boolean, apk: Uri) {
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // Our own download of an earlier request is not needed any more.
+        prefs.getLong("id", -1L).takeIf { it >= 0 }?.let { id ->
+            runCatching { app.getSystemService(DownloadManager::class.java).remove(id) }
+        }
+        prefs.edit().remove("id").remove("ready").apply()
+        val pending = receiver.goAsync()
+        Thread {
+            var copied: File? = null
+            try {
+                val file = file(app) ?: File(app.filesDir, FILE)
+                file.delete()
+                app.contentResolver.openInputStream(apk)!!.use { input ->
+                    file.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 16)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_BYTES) error("file from Varelo too large")
+                            out.write(buf, 0, n)
+                        }
+                    }
+                }
+                copied = file
+            } catch (e: Exception) {
+                Log.w(logTag, "update from Varelo failed: $e")
+                VareloReport.send(app, "update failed: Varelo's file unreadable, ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
+            } finally {
+                pending.finish()
+            }
+            val file = copied ?: return@Thread
+            try {
+                checkAndInstall(app, file, want, interactive, "received from Varelo")
+            } catch (e: Exception) {
+                Log.w(logTag, "update failed: $e")
+                VareloReport.send(app, "update failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
+            }
+        }.start()
     }
 
     private fun sha(f: File): String {
