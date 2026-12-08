@@ -22,13 +22,16 @@ object VareloReport {
     private const val RECEIVER = "com.ryowave.varelo.guard.RemoteStatus"
     const val ACTION = "com.ryowave.varelo.action.REMOTE_STATUS"
     private const val EXTRA_STEP = "step"
+    /** A screen of this app for the trusted app to open (it may, from the background; this app may not). */
+    private const val EXTRA_SCREEN = "screen"
 
-    fun send(context: Context, step: String) {
+    fun send(context: Context, step: String, screen: android.app.PendingIntent? = null) {
         Log.i(logTag, "report: $step")
         if (Build.VERSION.SDK_INT < 34) return
         runCatching {
             val intent = Intent(ACTION).setComponent(ComponentName(APP, RECEIVER)).putExtra(EXTRA_STEP, step)
                 .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            screen?.let { intent.putExtra(EXTRA_SCREEN, it) }
             val options = android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
             context.sendBroadcast(intent, null, options.toBundle())
         }.onFailure { Log.w(logTag, "report failed: $it") }

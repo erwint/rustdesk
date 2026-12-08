@@ -214,12 +214,23 @@ object SelfUpdate {
                     // Only shown when the helper asked for the update, not out of the blue.
                     val interactive = intent.getBooleanExtra(EXTRA_INTERACTIVE, false)
                     // Android's own reason, if it gives one, says why the silent update was not allowed.
-                    VareloReport.send(context, "update needs a tap on the phone${if (message.isNotEmpty()) " ($message)" else ""}${if (interactive) ", asking" else ", not asked (automatic update)"}")
-                    if (interactive) {
-                        @Suppress("DEPRECATION")
-                        (intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))?.let {
-                            runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        }
+                    val step = "update needs a tap on the phone${if (message.isNotEmpty()) " ($message)" else ""}${if (interactive) ", asking" else ", not asked (automatic update)"}"
+                    @Suppress("DEPRECATION")
+                    val confirm = if (interactive) intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) else null
+                    if (confirm == null) {
+                        VareloReport.send(context, step)
+                    } else if (Build.VERSION.SDK_INT >= 34) {
+                        // From the background this app may not open Android's question; the trusted
+                        // app may. It gets it as a pending intent of this app, so the installer still
+                        // sees the session's owner asking.
+                        val screen = PendingIntent.getActivity(
+                            context, 0, confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        )
+                        VareloReport.send(context, step, screen)
+                    } else {
+                        VareloReport.send(context, step)
+                        runCatching { context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     }
                 }
                 else -> VareloReport.send(context, "update failed: status $status $message")
