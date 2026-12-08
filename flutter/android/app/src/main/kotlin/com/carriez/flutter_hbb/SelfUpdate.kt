@@ -52,6 +52,40 @@ object SelfUpdate {
         }
         val dm = app.getSystemService(DownloadManager::class.java)
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // What became of the last attempt, if Android never answered it (the diagnosis showed
+        // "installing" and nothing after).
+        reportSessions(app)
+        // The same build already on its way: let that download finish rather than start over.
+        val running = prefs.getLong("id", -1L).takeIf { it >= 0 && prefs.getString("sha", null) == want }?.let { id ->
+            runCatching {
+                dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                    if (c.moveToFirst()) c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else -1
+                }
+            }.getOrDefault(-1)
+        }
+        if (running == DownloadManager.STATUS_PENDING || running == DownloadManager.STATUS_RUNNING || running == DownloadManager.STATUS_PAUSED) {
+            if (interactive) prefs.edit().putBoolean("interactive", true).apply()
+            return VareloReport.send(app, "update already downloading (status $running)")
+        }
+        // The same build already downloaded and checked: install it again, without downloading.
+        val have = file(app)
+        if (have != null && have.exists() && prefs.getString("ready", null) == want) {
+            Thread {
+                try {
+                    if (sha(have) == want) {
+                        VareloReport.send(app, "update already downloaded, installing ${want.take(8)} again")
+                        install(app, have, interactive)
+                    } else {
+                        prefs.edit().remove("ready").apply()
+                        have.delete()
+                        run(app, want, interactive)
+                    }
+                } catch (e: Exception) {
+                    VareloReport.send(app, "update failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
+                }
+            }.start()
+            return
+        }
         // An earlier one goes first, file and all, so the new one gets the same name.
         prefs.getLong("id", -1L).takeIf { it >= 0 }?.let { runCatching { dm.remove(it) } }
         file(app)?.delete()
@@ -65,11 +99,21 @@ object SelfUpdate {
             Log.w(logTag, "update download not started: $it")
             return VareloReport.send(app, "update failed: download not started, ${it.javaClass.simpleName} ${it.message.orEmpty().take(120)}")
         }
-        prefs.edit().putLong("id", id).putString("sha", want).putBoolean("interactive", interactive).apply()
+        prefs.edit().putLong("id", id).putString("sha", want).putBoolean("interactive", interactive).remove("ready").apply()
         VareloReport.send(app, "update downloading")
     }
 
     private fun file(context: Context): File? = context.getExternalFilesDir(null)?.let { File(it, FILE) }
+
+    /** Install sessions of this app Android still holds: one that was committed and never answered. */
+    private fun reportSessions(context: Context) {
+        val sessions = runCatching { context.packageManager.packageInstaller.mySessions }.getOrDefault(emptyList())
+        if (sessions.isEmpty()) return
+        VareloReport.send(context, "update: earlier install not finished: " + sessions.joinToString("; ") {
+            val committed = if (Build.VERSION.SDK_INT >= 29) (if (it.isCommitted) "committed" else "not committed") else "?"
+            "session ${it.sessionId} $committed, ${if (it.isActive) "active" else "idle"}, ${(it.progress * 100).toInt()} %"
+        })
+    }
 
     /** The download manager is done (also when it failed): check the file, then install it. */
     class Done : BroadcastReceiver() {
@@ -108,6 +152,7 @@ object SelfUpdate {
                         VareloReport.send(app, "update refused: download is ${got.take(8)}, not ${want.take(8)}")
                         return@Thread
                     }
+                    prefs.edit().putString("ready", want).apply()
                     VareloReport.send(app, "update downloaded (${file.length() / (1024 * 1024)} MB), installing ${want.take(8)}")
                     install(app, file, interactive)
                 } catch (e: Exception) {
@@ -131,6 +176,8 @@ object SelfUpdate {
 
     private fun install(context: Context, file: File, interactive: Boolean) {
         val installer = context.packageManager.packageInstaller
+        // A session left from an attempt Android never finished would only stand in the way.
+        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(file.length())
@@ -144,11 +191,15 @@ object SelfUpdate {
                     session.fsync(out)
                 }
             }
-            val result = Intent(RESULT).setPackage(context.packageName).putExtra(EXTRA_INTERACTIVE, interactive)
+            // Addressed to the receiver itself: it declares no action, so a broadcast naming only
+            // the package and action reached nobody, and Android's answer (a tap needed, failed)
+            // was lost; the install then hung with nothing in the diagnosis.
+            val result = Intent(context, Result::class.java).setAction(RESULT).putExtra(EXTRA_INTERACTIVE, interactive)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
             session.commit(PendingIntent.getBroadcast(context, id, result, flags).intentSender)
         }
-        file.delete()
+        // The file stays until the new build runs ([Replaced]): asked again, it installs at once.
+        VareloReport.send(context, "update handed to Android (session $id)")
     }
 
     /** The installer's answer. On success this process ends; [Replaced] reports the new build. */
@@ -181,6 +232,8 @@ object SelfUpdate {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
             val sha = runCatching { sha(File(context.applicationInfo.sourceDir)).take(8) }.getOrDefault("?")
+            file(context)?.delete()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("ready").apply()
             VareloReport.send(context, "updated, apk $sha")
         }
     }
