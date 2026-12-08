@@ -169,6 +169,8 @@ class MainService : Service() {
                     e.printStackTrace()
                 }
             }
+            // Steps of a helper's connection, for the trusted app's diagnosis (VareloReport).
+            "varelo_report" -> TrustedStart.report(this, arg1)
             "stop_capture" -> {
                 Log.d(logTag, "from rust:stop_capture")
                 stopCapture()

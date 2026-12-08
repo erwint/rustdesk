@@ -1906,6 +1906,7 @@ impl Connection {
         }
         self.lr.trusted_device_v2_token.clear();
         self.authorized = true;
+        crate::varelo_report(format!("helper {} logged in", self.lr.my_id));
         self.unauthorized_id = None;
         // One-time means gone once it has let a peer in, not once that peer
         // leaves. This session's later logins come in on the password the
@@ -2420,6 +2421,7 @@ impl Connection {
         let mut msg_out = Message::new();
         let mut res = LoginResponse::new();
         res.set_error(err.to_string());
+        crate::varelo_report(format!("helper {} not let in: {}", self.lr.my_id, res.error()));
         res.trusted_device_v2_supported =
             self.lr.trusted_device_v2_supported && self.trusted_device.is_some();
         msg_out.set_login_response(res);
@@ -5317,6 +5319,11 @@ impl Connection {
         // But it's not necessary now and we have to consider two audio services(client, server).
         crate::audio_service::set_voice_call_input_device(None, true);
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
+        crate::varelo_report(format!(
+            "connection {} closed: {}",
+            if self.lr.my_id.is_empty() { "before any login".to_owned() } else { format!("of helper {}", self.lr.my_id) },
+            if reason.is_empty() { "no reason given" } else { reason }
+        ));
         if lock
             && self.lock_after_session_end
             && self.keyboard

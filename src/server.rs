@@ -377,7 +377,7 @@ pub async fn create_relay_connection(
 ) {
     if let Err(err) = create_relay_connection_(
         server,
-        relay_server,
+        relay_server.clone(),
         uuid.clone(),
         peer_addr,
         secure,
@@ -392,6 +392,9 @@ pub async fn create_relay_connection(
             uuid,
             err
         );
+        // A relay that wants a key drops one without it, which looks like any lost connection.
+        let key = if crate::get_key(true).await.is_empty() { ", no server key set" } else { "" };
+        crate::varelo_report(format!("relay {relay_server} failed: {err}{key}"));
     }
 }
 

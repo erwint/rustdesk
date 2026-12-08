@@ -552,6 +552,7 @@ impl RendezvousMediator {
                         reset_needs_deploy_notification();
                     }
                     Ok(register_pk_response::Result::UUID_MISMATCH) => {
+                        crate::varelo_report("ID server: this ID is registered to another device (UUID mismatch)");
                         self.handle_uuid_mismatch(sink).await?;
                     }
                     Ok(register_pk_response::Result::NOT_DEPLOYED) => {
@@ -567,8 +568,9 @@ impl RendezvousMediator {
                         #[cfg(target_os = "android")]
                         notify_android_needs_deploy();
                     }
-                    _ => {
+                    other => {
                         log::error!("unknown RegisterPkResponse");
+                        crate::varelo_report(format!("ID server refused the registration: {other:?}"));
                     }
                 }
                 if rpr.keep_alive > 0 {
@@ -701,6 +703,7 @@ impl RendezvousMediator {
     async fn handle_request_relay(&self, rr: RequestRelay, server: ServerPtr) -> ResultType<()> {
         if let Err(err) = self.check_relay_request(&rr, Instant::now()) {
             hbb_common::throttled_log!(PUNCH_LOG_INTERVAL, warn, "Ignored relay request: {}", err);
+            crate::varelo_report(format!("helper's relay request ignored: {err}"));
             return Ok(());
         }
         let addr = AddrMangle::decode(&rr.socket_addr);
@@ -714,6 +717,7 @@ impl RendezvousMediator {
             rr.control_permissions.into_option(),
             rr.controlled_context.into_option(),
         );
+        crate::varelo_report(format!("helper connecting through the relay {}", rr.relay_server));
 
         self.create_relay(
             rr.socket_addr.into(),
@@ -729,7 +733,29 @@ impl RendezvousMediator {
         .await
     }
 
+    /// [Self::create_relay_], with a failure in the diagnosis.
     async fn create_relay(
+        &self,
+        socket_addr: Vec<u8>,
+        relay_server: String,
+        uuid: String,
+        server: ServerPtr,
+        secure: bool,
+        initiate: bool,
+        socket_addr_v6: bytes::Bytes,
+        webrtc_sdp_answer: String,
+        meta: ConnectionMeta,
+    ) -> ResultType<()> {
+        let res = self
+            .create_relay_(socket_addr, relay_server, uuid, server, secure, initiate, socket_addr_v6, webrtc_sdp_answer, meta)
+            .await;
+        if let Err(err) = &res {
+            crate::varelo_report(format!("relay answer to the ID server failed: {err}"));
+        }
+        res
+    }
+
+    async fn create_relay_(
         &self,
         socket_addr: Vec<u8>,
         relay_server: String,
@@ -802,6 +828,7 @@ impl RendezvousMediator {
         if last.0 == addr && last.1.elapsed().as_millis() < 100 {
             return Ok(());
         }
+        crate::varelo_report("helper connecting from the same network");
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&fla.socket_addr_v6);
         let relay_server = self.get_relay_server(fla.relay_server.clone());
         remember_reported_relay(&relay_server, Instant::now());
@@ -1095,6 +1122,7 @@ impl RendezvousMediator {
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&ph.socket_addr_v6);
         let local_proxy = use_ws() || Config::is_proxy();
         let relay = local_proxy || ph.force_relay;
+        crate::varelo_report(if relay { "helper connecting, relay only" } else { "helper connecting, trying direct" });
         let mut socket_addr_v6 = Default::default();
         let meta = connection_meta(
             ph.control_permissions.clone().into_option(),
@@ -1649,6 +1677,7 @@ async fn punch_tcp_until_connected(
             }
         }
         log::info!("Nothing connected to the hole punched to {peer_addr}");
+        crate::varelo_report("direct connection: the helper never came through");
         None
     };
     // Only the accept races the punch. Racing `accept_connection` instead would race the whole

@@ -629,7 +629,13 @@ fn run(vs: VideoService) -> ResultType<()> {
     #[cfg(windows)]
     let dxgi_recovery_state = vs.dxgi_recovery_state.clone();
     let sp = vs.sp;
-    let mut c = get_capturer(vs.source, display_idx, last_portable_service_running)?;
+    let mut c = match get_capturer(vs.source, display_idx, last_portable_service_running) {
+        Ok(c) => c,
+        Err(err) => {
+            crate::varelo_report(format!("screen image: no capturer: {err}"));
+            return Err(err);
+        }
+    };
     #[cfg(windows)]
     // ACCESS_LOST marks the next successful capturer creation as a recovery. This timestamp is
     // consumed once and temporarily holds off the normal WouldBlock-to-GDI fallback, giving the
@@ -729,6 +735,10 @@ fn run(vs: VideoService) -> ResultType<()> {
     let repeat_encode_max = 10;
     let mut encode_fail_counter = 0;
     let mut first_frame = true;
+    // Varelo: whether the helper's picture ever came, for the diagnosis.
+    let varelo_since = Instant::now();
+    let mut varelo_frame_sent = false;
+    let mut varelo_told_none = false;
     // Set once the encoder emits its first packet; until then it may legitimately return nothing.
     let mut encoder_warmed_up = false;
     let capture_width = c.width;
@@ -882,6 +892,13 @@ fn run(vs: VideoService) -> ResultType<()> {
                         capture_height,
                     )?;
                     static_refresh.on_frame_encoded(&result);
+                    if !varelo_frame_sent && !result.send_conn_ids.is_empty() {
+                        varelo_frame_sent = true;
+                        crate::varelo_report(format!(
+                            "screen image flowing ({capture_width}x{capture_height}, after {:.1} s)",
+                            varelo_since.elapsed().as_secs_f32()
+                        ));
+                    }
                     frame_controller.set_send(now, result.send_conn_ids);
                     send_counter += 1;
                 }
@@ -900,6 +917,10 @@ fn run(vs: VideoService) -> ResultType<()> {
 
         match res {
             Err(ref e) if e.kind() == WouldBlock => {
+                if !varelo_frame_sent && !varelo_told_none && varelo_since.elapsed() > Duration::from_secs(10) {
+                    varelo_told_none = true;
+                    crate::varelo_report("screen image: none from the capture after 10 s");
+                }
                 #[cfg(windows)]
                 if dxgi_recovery_started
                     .map(|started| started.elapsed() >= DXGI_RECOVERY_FRAME_GRACE)
@@ -996,6 +1017,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                     log::info!("dxgi error, fall back to gdi: {:?}", err);
                     continue;
                 }
+                crate::varelo_report(format!("screen image: capture failed: {err}"));
                 return Err(err.into());
             }
             _ => {

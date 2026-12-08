@@ -3647,3 +3647,25 @@ mod tests {
         assert_eq!(decode_id_pk(&signed, &pk).unwrap(), (id, their_pk));
     }
 }
+
+/// Varelo: a step for the diagnosis of the trusted app that started remote help, such as a
+/// helper's connection getting as far as the relay but not to the login. The person on the
+/// phone sees none of it and the helper only a timeout. Android only (elsewhere only logged);
+/// the same step again within a few seconds is dropped, since retries come in bursts.
+pub fn varelo_report(step: impl AsRef<str>) {
+    let step = step.as_ref();
+    log::info!("varelo report: {step}");
+    #[cfg(target_os = "android")]
+    {
+        lazy_static::lazy_static! {
+            static ref LAST: Mutex<(String, Option<Instant>)> = Default::default();
+        }
+        if let Ok(mut last) = LAST.lock() {
+            if last.0 == step && last.1.map_or(false, |t| t.elapsed() < Duration::from_secs(5)) {
+                return;
+            }
+            *last = (step.to_owned(), Some(Instant::now()));
+        }
+        let _ = scrap::android::call_main_service_set_by_name("varelo_report", Some(step), None);
+    }
+}
