@@ -36,4 +36,5 @@ object FFI {
     external fun getMyId(): String
     /** Varelo: "key set|none, password set|none". */
     external fun vareloSetupState(): String
+    external fun setInputServiceOpen(open: Boolean)
 }

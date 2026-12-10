@@ -63,3 +63,4 @@ flutter/web/
 
 # Android developer verification token (see flutter/android/app/src/main/assets/README.md)
 flutter/android/app/src/main/assets/adi-registration.properties
+flutter/*.sh
