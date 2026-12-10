@@ -100,12 +100,14 @@ else
     step "Dart/Rust bridge (Flutter 3.22.3)"
     # The same downgrade CI makes for 3.22.3: extended_text 14 needs a newer Dart.
     sed -i '' -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+    # Since 1.5.5 CI holds the bridge's packages to this lock diff (what 3.22.3 resolves differently).
+    [ -f .github/patches/flutter_3.22_bridge_pubspec.lock.diff ] && git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
     (cd flutter && "$FLUTTER_BRIDGE" pub get)
     PATH="$(dirname "$FLUTTER_BRIDGE"):$PATH" flutter_rust_bridge_codegen \
         --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart \
         --c-output ./flutter/macos/Runner/bridge_generated.h
     cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
-    git checkout -- flutter/pubspec.yaml
+    git checkout -- flutter/pubspec.yaml flutter/pubspec.lock
 
     step "Rust library"
     # bindgen with the NDK's clang and Android headers: Xcode's has no Android sysroot and fails
