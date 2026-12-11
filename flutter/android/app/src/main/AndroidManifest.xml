@@ -76,6 +76,7 @@
                 <action android:name="com.carriez.flutter_hbb.action.STOP_SERVICE" />
                 <action android:name="com.carriez.flutter_hbb.action.UPDATE" />
                 <action android:name="com.carriez.flutter_hbb.action.SETUP" />
+                <action android:name="com.carriez.flutter_hbb.action.TAP" />
             </intent-filter>
         </receiver>
         <receiver

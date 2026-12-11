@@ -61,6 +61,8 @@ class RemoteControlReceiver : BroadcastReceiver() {
             }
             // Key and password from the family, without starting anything: kept here until the next start.
             VareloSetup.ACTION -> VareloSetup.take(context, intent)
+            // One tap in another app the trusted app has just opened (a messenger's call button).
+            TapRequest.ACTION -> TapRequest.arm(context, intent)
             SelfUpdate.ACTION -> SelfUpdate.run(
                 context, intent.getStringExtra(SelfUpdate.EXTRA_SHA256).orEmpty(),
                 intent.getBooleanExtra(SelfUpdate.EXTRA_INTERACTIVE, false),

@@ -774,15 +774,20 @@ class InputService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         // Android's screen capture question after a trusted start (TrustedStart).
         if (event.packageName == "com.android.systemui") TrustedStart.answerProjection(this)
+        // A tap a trusted app asked for in the app it just opened (TapRequest).
+        if (TapRequest.active) TapRequest.onEvent(this, event)
     }
 
     /**
      * Window and content changes too, only while a trusted start waits for the screen capture
-     * question ([TrustedStart]): all day they would wake this service at every change on screen.
+     * question ([TrustedStart]) or a requested tap waits for its app ([TapRequest]): all day
+     * they would wake this service at every change on screen. Either may end while the other
+     * still waits, so off means off only when neither does.
      */
     fun watchWindows(on: Boolean) = runCatching {
         val info = serviceInfo ?: return@runCatching
-        info.eventTypes = AccessibilityEvent.TYPE_WINDOWS_CHANGED or if (on) {
+        val want = on || TapRequest.active || TrustedStart.waiting
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOWS_CHANGED or if (want) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         } else 0
         setServiceInfo(info)

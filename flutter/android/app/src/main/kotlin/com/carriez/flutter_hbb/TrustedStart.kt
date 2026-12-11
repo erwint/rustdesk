@@ -29,6 +29,8 @@ object TrustedStart {
     private const val PROJECTION_MS = 60_000L
 
     @Volatile private var projectionUntil = 0L
+    /** Still waiting for the screen capture question. */
+    val waiting get() = SystemClock.elapsedRealtime() < projectionUntil
     @Volatile private var armedAt = 0L
     /** Since a trusted start, until the service stops: the steps go to the trusted app. */
     @Volatile var active = false
