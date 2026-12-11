@@ -36,6 +36,21 @@ RustDesk welcomes contribution from everyone. See [CONTRIBUTING.md](docs/CONTRIB
     alt="Get it on Flathub"
     height="80">](https://flathub.org/apps/com.rustdesk.RustDesk)
 
+
+## Varelo Remote (this fork)
+
+This branch (`varelo`) is Varelo's remote-help build, app id `com.ryowave.varelo.remote`.
+
+```
+./varelo-signing.sh   # once: the signing key in ~/.rustdesk-varelo-signing
+./varelo-build.sh     # signed arm64 APK + rustdesk-varelo.sha256 in .varelo-build/out/
+./varelo-upload.sh    # puts exactly that build on ryowave.com/varelo/ and verifies it online
+```
+
+Before uploading, install the APK once through the Files app on the Play emulator and tap
+"Scan app" in Play Protect's question, so phones then update without it. The upload script
+picks the APK by the hash the build wrote, never by name.
+
 ## Dependencies
 
 Desktop versions use Flutter or Sciter (deprecated) for GUI. This tutorial is for Sciter only, since it is easier and more friendly to start. Check out our [CI](https://github.com/rustdesk/rustdesk/blob/master/.github/workflows/flutter-build.yml) for building the Flutter version.
